@@ -424,7 +424,7 @@ function Detail:BuildMetadata(panel)
     self.metadataRows = {}
     local FIELDS = {
         "Folder name", "Title", "Version", "Author", "Notes",
-        "Interface", "X-Category", "X-Website", "X-License", "X-Curse-Project-ID",
+        "Interface", "X-Category", "X-Website", "X-License", "X-Wago-ID",
         "SavedVariables", "SavedVariablesPerCharacter",
         "LoadOnDemand", "LoadWith", "Dependencies", "OptionalDeps",
         "Security", "Load state", "Load failure reason", "Addon index",
@@ -451,7 +451,7 @@ local META_TOC_FIELDS = {
     ["Title"] = "Title", ["Version"] = "Version", ["Author"] = "Author",
     ["Notes"] = "Notes", ["X-Category"] = "X-Category",
     ["X-Website"] = "X-Website", ["X-License"] = "X-License",
-    ["X-Curse-Project-ID"] = "X-Curse-Project-ID",
+    ["X-Wago-ID"] = "X-Wago-ID",
     ["SavedVariables"] = "SavedVariables",
     ["SavedVariablesPerCharacter"] = "SavedVariablesPerCharacter",
     ["LoadWith"] = "LoadWith",

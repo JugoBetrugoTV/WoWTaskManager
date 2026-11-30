@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.1
+
+- The addon detail page lists the Wago project ID of other addons instead of the old store ID.
+- Removed leftover packager comments from the embedded libraries. No change in behaviour.
+
 ## 0.13.0
 
 - New flat look: layered dark surfaces, softer outlines, larger spacing, rounded navigation pills in the sidebar, a status card at the foot of the sidebar, solid accent buttons.

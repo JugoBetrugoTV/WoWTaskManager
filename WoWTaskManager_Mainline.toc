@@ -3,7 +3,7 @@
 ## Notes: Performance, diagnostics and addon profiling.|nBuilt for Retail / Midnight 12.1.0, 12.1.5 and the 12.1.7 test realm.
 ## Author: JugoBetrugoTV
 ## X-Wago-ID: jK8WlX6y
-## Version: 0.13.0
+## Version: 0.13.1
 ## SavedVariables: WoWTaskManagerDB
 ## X-Category: Development Tools
 ## X-Target-Client: Retail / Midnight 12.1.0, 12.1.5, 12.1.7 (PTR)

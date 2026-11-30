@@ -73,7 +73,7 @@ Their original licenses shall be comply when used.
 	Licensed under GPLv2.
 	For the 6bit encoding and decoding.
 ]] --[[
-	Curseforge auto-packaging replacements:
+	Packager replacements:
 
 	Project Date: @project-date-iso@
 	Project Hash: @project-hash@
