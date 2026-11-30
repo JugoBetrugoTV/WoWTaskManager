@@ -43,8 +43,8 @@ end
 
 --- Client, addon version and session, on every report. A report without them
 --- is a report nobody can act on.
-local function Preamble(out)
-    line(out, "WoW Task Manager Error Report")
+local function Preamble(out, title)
+    line(out, "%s", title or "WoW Task Manager Report")
     line(out, "Addon version:  %s", C.VERSION)
     line(out, "Client:         %s %s (build %s)",
         WTM.Compat.flavorName or "?", WTM.Compat.version or "?",
@@ -93,7 +93,7 @@ end
 function Reports:Error(group)
     if not group then return "No error selected." end
     local out = {}
-    Preamble(out)
+    Preamble(out, "WoW Task Manager Error Report")
 
     local kindDef = C.ERROR_KINDS[group.kind or "lua"] or C.ERROR_KINDS.lua
     header(out, kindDef.label)
@@ -142,7 +142,7 @@ end
 
 function Reports:AllErrors()
     local out = {}
-    Preamble(out)
+    Preamble(out, "WoW Task Manager Lua Error Report")
 
     local stats = WTM.Errors.stats
     header(out, "Summary")
@@ -180,7 +180,7 @@ end
 --- one error: everything measured, in one paste.
 function Reports:Session()
     local out = {}
-    Preamble(out)
+    Preamble(out, "WoW Task Manager Session Report")
 
     local stats = WTM.FrameTime:GetSessionStats()
     local health, score, info = WTM.Diagnostics:ComputeHealth()
@@ -291,7 +291,7 @@ end
 --- wrong, which is often the only way to line a complaint up with the data.
 function Reports:Moment(note)
     local out = {}
-    Preamble(out)
+    Preamble(out, "WoW Task Manager Problem Report")
 
     header(out, "Reported problem")
     line(out, "Note:           %s", note and note ~= "" and note or "(none given)")
@@ -342,5 +342,116 @@ function Reports:Moment(note)
         line(out, "Unavailable: %s", WTM.CPU.reason or C.TXT_REQUIRES_PROFILING)
     end
 
+    return table.concat(out, "\n")
+end
+
+--------------------------------------------------------------------------
+-- Two sessions side by side
+--------------------------------------------------------------------------
+
+local function SessionLine(session)
+    if type(session) ~= "table" then return "-" end
+    if session.isLive then
+        return ("current session, running %s"):format(Fmt.Duration(session.duration or 0))
+    end
+    return WTM.Sessions:Describe(session)
+end
+
+--- The Compare page as text: the metric table, the addons whose CPU or memory
+--- moved the most, and the same caveat the page carries.
+function Reports:Compare(a, b)
+    if not (type(a) == "table" and type(b) == "table") then
+        return "Pick a session on each side first."
+    end
+    local out = {}
+    Preamble(out, "WoW Task Manager Session Comparison")
+
+    header(out, "Sessions")
+    line(out, "A: %s", SessionLine(a))
+    line(out, "B: %s", SessionLine(b))
+
+    header(out, "Metrics (change is B relative to A)")
+    local rows = WTM.Observations:Compare(a, b, {})
+    for _, row in ipairs(rows) do
+        line(out, "  %-24s %-14s %-14s %s", row.label, row.a or "-", row.b or "-", row.delta or "")
+    end
+    line(out, "")
+    line(out, "%s", WTM.Observations:DescribeComparison(rows))
+
+    local cpu, memory = WTM.Observations:CompareAddons(a, b, 8)
+    header(out, "Addon CPU, average share of one core")
+    if #cpu == 0 then
+        line(out, "No addon changed by 0.1 points or more, or CPU data is missing on one side.")
+    else
+        for _, e in ipairs(cpu) do
+            line(out, "  %-28s %.2f %% -> %.2f %%  (%+.2f)", e.name, e.a, e.b, e.delta)
+        end
+        line(out, "An addon missing on one side was below 0.05 % there and is counted as 0.")
+    end
+
+    header(out, "Addon memory at the end of the session")
+    if #memory == 0 then
+        line(out, "No addon in both lists changed by 1 MB or more.")
+    else
+        for _, e in ipairs(memory) do
+            line(out, "  %-28s %s -> %s  (%s%s)", e.name, Fmt.Memory(e.a), Fmt.Memory(e.b),
+                e.delta >= 0 and "+" or "-", Fmt.Memory(math.abs(e.delta)))
+        end
+    end
+
+    line(out, "")
+    line(out, "Two sessions are not an experiment. Zone, group size and what the server was doing differ between them. This is the difference between two measurements, not evidence of what caused it.")
+    return table.concat(out, "\n")
+end
+
+--------------------------------------------------------------------------
+-- What is installed and what it costs
+--------------------------------------------------------------------------
+
+--- Every loaded addon with version, memory and CPU: the list somebody
+--- helping with a performance problem asks for first.
+function Reports:Addons()
+    local out = {}
+    Preamble(out, "WoW Task Manager Addon List")
+
+    local list = WTM.Processes.list
+    local loaded, onDemand, notLoaded, libraries = {}, 0, 0, 0
+    for i = 1, #list do
+        local record = list[i]
+        if record.loaded then
+            if WTM.Processes:IsLibrary(record) then libraries = libraries + 1
+            else loaded[#loaded + 1] = record end
+        elseif record.lod then
+            onDemand = onDemand + 1
+        else
+            notLoaded = notLoaded + 1
+        end
+    end
+    table.sort(loaded, function(p, q) return (p.memKB or 0) > (q.memKB or 0) end)
+
+    header(out, "Summary")
+    line(out, "Loaded:         %d addons and %d libraries", #loaded, libraries)
+    line(out, "Not loaded:     %d load on demand, %d disabled or unavailable", onDemand, notLoaded)
+    local cpuOn = WTM.CPU.available
+    line(out, "CPU figures:    %s", cpuOn
+        and "average share of one core over this session"
+        or "not available (the scriptProfile CVar is off)")
+
+    header(out, "Loaded addons, largest memory first")
+    local shown = math.min(#loaded, 80)
+    for i = 1, shown do
+        local record = loaded[i]
+        local cpuText = "-"
+        if cpuOn and (record.cpuSamples or 0) > 0 then
+            cpuText = ("%.2f %%"):format(WTM.CPU:GetAverage(record))
+        end
+        line(out, "  %-28s %-12s %10s %9s", record.titleClean or record.name,
+            record.version or "-", Fmt.Memory(record.memKB or 0), cpuText)
+    end
+    if #loaded > shown then
+        line(out, "  ... and %d more with smaller memory use", #loaded - shown)
+    end
+    line(out, "")
+    line(out, "Memory is what each addon holds now; it includes data the game keeps for it and can fall when the game collects garbage.")
     return table.concat(out, "\n")
 end

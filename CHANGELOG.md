@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0
+
+- Alerts: three new rules. FPS below a threshold, and the busiest single addon by CPU or by memory; the alert names the addon.
+- Compare: shows the addons whose CPU or memory changed most between the two sessions, and can be copied as text.
+- Reports: new addon list with version, memory and CPU per loaded addon. Every report now carries its own title instead of "Error Report".
+- Fix: the Compare page listed the oldest saved session first and preselected it. It now lists the newest first, preselects the newest, and highlights the chosen row on each side.
+- Fix: a saved session with damaged or non-finite values (NaN, infinity, wrong types) no longer breaks the comparison; such values are treated as missing.
+- README rewritten with the feature list.
+
 ## 0.13.1
 
 - The addon detail page lists the Wago project ID of other addons instead of the old store ID.

@@ -40,12 +40,18 @@ end
 --- Every session available to compare: the live one first, then stored ones
 --- newest first. The live session is included deliberately - "how does today
 --- compare with last night" is the common question.
-local function BuildChoices(out)
+---
+--- Stored sessions are kept newest first (Sessions:Finalize inserts at 1 and
+--- pruning drops the tail), so index 1 is the newest. `selectedIndex` marks the
+--- row that is currently chosen on this side; each side needs its own list,
+--- because the same row can be chosen on one side and not on the other.
+local function BuildChoices(out, selectedIndex)
     out = WTM.Scratch(out)
-    out[1] = { live = true, session = WTM.Sessions:LiveSnapshot() }
+    out[1] = { live = true, session = WTM.Sessions:LiveSnapshot(),
+               selected = selectedIndex == 0 }
     local stored = WTM.Sessions:GetStored()
-    for i = #stored, 1, -1 do
-        out[#out + 1] = { index = i, session = stored[i] }
+    for i = 1, #stored do
+        out[#out + 1] = { index = i, session = stored[i], selected = selectedIndex == i }
     end
     return out
 end
@@ -144,6 +150,12 @@ function Page:Build(frame)
     UI.Wrap(self.summary.body, 0)
     self.summary.body:SetJustifyV("TOP")
 
+    self.copyButton = UI.Button(self.summary, "Copy as text", function()
+        UI.ShowCopyBox(WTM.Reports:Compare(self.a, self.b), "Session comparison")
+    end, { height = 18, style = "tiny", minWidth = 84 })
+    self.copyButton:SetPoint("TOPRIGHT", -8, -6)
+    self.copyButton.tooltip = "Opens the comparison, including the addons that changed most, as text you can copy."
+
     -- Default: the live session against the most recent stored one, which is
     -- the comparison almost everybody wants first.
     self.aIndex, self.bIndex = nil, 0
@@ -157,13 +169,20 @@ function Page:OnLayout() end
 function Page:Refresh()
     if not self.card then return end
 
-    local choices = BuildChoices(self.choices)
-
-    -- Default A to the newest stored session once one exists.
+    -- Default A to the newest stored session once one exists (index 1; the
+    -- list is newest first).
     if self.aIndex == nil then
         local stored = WTM.Sessions:GetStored()
-        self.aIndex = #stored > 0 and #stored or 0
+        self.aIndex = #stored > 0 and 1 or 0
     end
+    -- A stored session can be deleted while this page is open.
+    local storedCount = #WTM.Sessions:GetStored()
+    if self.aIndex > storedCount then self.aIndex = 0 end
+    if self.bIndex > storedCount then self.bIndex = 0 end
+
+    self.choicesB = self.choicesB or {}
+    local choicesA = BuildChoices(self.choices, self.aIndex)
+    local choicesB = BuildChoices(self.choicesB, self.bIndex)
 
     local function resolve(index)
         if index == 0 then return WTM.Sessions:LiveSnapshot() end
@@ -172,11 +191,9 @@ function Page:Refresh()
 
     local a, b = resolve(self.aIndex), resolve(self.bIndex)
 
-    for _, entry in ipairs(choices) do
-        entry.selected = false
-    end
-    self.aList:SetData(choices)
-    self.bList:SetData(choices)
+    self.aList:SetData(choicesA)
+    self.bList:SetData(choicesB)
+    self.a, self.b = a, b
 
     self.aLabel:SetText(UI.FitText(self.aLabel, "A:  " .. SessionLabel(a)))
     self.bLabel:SetText(UI.FitText(self.bLabel, "B:  " .. SessionLabel(b)))
@@ -196,8 +213,31 @@ function Page:Refresh()
         self.card:SetRow(row.key, row.a, row.b, row.delta, row.betterIsHigher)
     end
 
+    local same = self.aIndex == self.bIndex
+        and "Both sides are the same session, so every change is zero. Pick a different session on one side.\n\n" or ""
+
+    -- Which addons moved the most. Short on purpose: the full list is in the
+    -- text copy.
+    local addonText = ""
+    local cpu, memory = WTM.Observations:CompareAddons(a, b, 3)
+    if #cpu > 0 then
+        local parts = {}
+        for _, e in ipairs(cpu) do
+            parts[#parts + 1] = ("%s %.1f%% to %.1f%%"):format(e.name, e.a, e.b)
+        end
+        addonText = addonText .. "Addon CPU that moved most: " .. table.concat(parts, ", ") .. ".\n"
+    end
+    if #memory > 0 then
+        local parts = {}
+        for _, e in ipairs(memory) do
+            parts[#parts + 1] = ("%s %s to %s"):format(e.name, Fmt.Memory(e.a), Fmt.Memory(e.b))
+        end
+        addonText = addonText .. "Addon memory that moved most: " .. table.concat(parts, ", ") .. ".\n"
+    end
+    if addonText ~= "" then addonText = addonText .. "\n" end
+
     self.summary.body:SetText(
-        WTM.Observations:DescribeComparison(rows) .. "\n\n" ..
+        same .. WTM.Observations:DescribeComparison(rows) .. "\n\n" .. addonText ..
         "The change column is B relative to A. Percentages are shown against A; where A was zero, the absolute change is shown instead, because a percentage of zero means nothing.\n\n" ..
         "Two sessions are not an experiment. Zone, group size, what the server was doing and what you were doing all differ between them, and any of those moves these numbers. A difference here is a difference between two measurements - it is not evidence about what produced it.")
 end

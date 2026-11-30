@@ -27,7 +27,7 @@ local Fmt   = WTM.Format
 
 local Page = UI.RegisterPage("reports", {})
 
--- The four reports, in the order somebody filing a bug would want them.
+-- The reports, in the order somebody filing a bug would want them.
 local KINDS = {
     {
         key   = "moment",
@@ -50,6 +50,13 @@ local KINDS = {
         title = "Session report",
         blurb = "Frame time, memory, CPU, events, incidents and findings for the whole session.",
         build = function() return WTM.Reports:Session() end,
+    },
+    {
+        key   = "addons",
+        label = "Addon list and cost",
+        title = "Addon list",
+        blurb = "Every loaded addon with its version, memory and CPU share, largest first. The list a helper asks for first.",
+        build = function() return WTM.Reports:Addons() end,
     },
     {
         key   = "worst",

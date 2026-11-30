@@ -32,7 +32,25 @@ WTM.Alerts = Alerts
 -- string when the value cannot be measured on this client, so a rule is shown
 -- as unavailable rather than silently never firing.
 
+local topScratch = {}
+
+--- Reads return `value` and, optionally, a short `detail` naming what the
+--- value belongs to (an addon, for the per-addon rules). A rule with
+--- `below = true` fires when the value falls UNDER the threshold.
 local RULES = {
+    {
+        key = "fpsBelow", label = "FPS below", below = true,
+        unit = "fps", default = 30, min = 5, max = 240, step = 5,
+        help = "Fires when the frame rate drops under this. It uses the short average, so one slow frame does not trip it.",
+        read = function()
+            local fps = WTM.FrameTime.current.fps
+            -- No frame data yet is not "0 fps"; the rule stays quiet until
+            -- there is something to judge.
+            if type(fps) ~= "number" or fps ~= fps or fps <= 0 then return nil end
+            return fps
+        end,
+        format = function(v) return ("%d fps"):format(math.floor(v + 0.5)) end,
+    },
     {
         key = "frameTime", label = "Frame time above",
         unit = "ms", default = 100, min = 20, max = 500, step = 10,
@@ -70,6 +88,33 @@ local RULES = {
                 return WTM.CPU.reason or C.TXT_REQUIRES_PROFILING
             end
         end,
+    },
+    {
+        key = "topAddonCPU", label = "Single addon CPU above",
+        unit = "%", default = 3, min = 0.5, max = 50, step = 0.5,
+        help = "The busiest addon by CPU share. Needs the scriptProfile CVar.",
+        read = function()
+            local top = WTM.CPU:GetTopConsumers(topScratch, 1)[1]
+            if not top then return 0 end
+            return top.pct or 0, top.title or top.name
+        end,
+        format = function(v) return ("%.1f %%"):format(v) end,
+        unavailable = function()
+            if not WTM.CPU.available then
+                return WTM.CPU.reason or C.TXT_REQUIRES_PROFILING
+            end
+        end,
+    },
+    {
+        key = "topAddonMemory", label = "Single addon memory above",
+        unit = "MB", default = 150, min = 10, max = 2000, step = 10,
+        help = "The addon holding the most memory.",
+        read = function()
+            local top = WTM.Memory:GetTopConsumers(topScratch, 1)[1]
+            if not top then return 0 end
+            return (top.memKB or 0) / 1024, top.title or top.name
+        end,
+        format = function(v) return ("%.0f MB"):format(v) end,
     },
     {
         key = "eventRate", label = "Events per second above",
@@ -131,6 +176,13 @@ function Alerts:Config(key)
     return config
 end
 
+--- Whether `value` is on the wrong side of `threshold` for this rule.
+function Alerts:IsOver(rule, value, threshold)
+    if type(value) ~= "number" or type(threshold) ~= "number" then return false end
+    if rule.below then return value < threshold end
+    return value > threshold
+end
+
 --- Why a rule cannot run here, or nil when it can.
 function Alerts:UnavailableReason(rule)
     return rule.unavailable and rule.unavailable() or nil
@@ -140,7 +192,7 @@ end
 -- Evaluation
 --------------------------------------------------------------------------
 
-local function fire(rule, value)
+local function fire(rule, value, detail)
     local config   = Alerts:Config(rule.key)
     local settings = WTM.db.profile.alerts
     local state    = stateFor(rule.key)
@@ -154,6 +206,7 @@ local function fire(rule, value)
         label     = rule.label,
         value     = value,
         text      = rule.format(value),
+        detail    = detail,
         threshold = config.threshold,
         at        = GetTime(),
         wallClock = time(),
@@ -164,14 +217,17 @@ local function fire(rule, value)
     while #Alerts.log > MAX_LOG do table.remove(Alerts.log, 1) end
 
     if settings.chat then
-        WTM:Print(("|cffd29922Alert|r %s %s (threshold %s)")
-            :format(rule.label, rule.format(value), rule.format(config.threshold)))
+        WTM:Print(("|cffd29922Alert|r %s %s%s (threshold %s)")
+            :format(rule.label, rule.format(value),
+                detail and (" - " .. tostring(detail)) or "",
+                rule.format(config.threshold)))
     end
 
     if settings.marker then
         -- A marker on the shared timeline, so an alert can be found later
         -- rather than only being read as it goes past in chat.
-        WTM.Context:AddMarker("alert", ("%s %s"):format(rule.label, rule.format(value)))
+        WTM.Context:AddMarker("alert", ("%s %s%s"):format(rule.label, rule.format(value),
+            detail and (" - " .. tostring(detail)) or ""))
     end
 
     if settings.sound and type(_G.PlaySound) == "function" then
@@ -193,22 +249,27 @@ function Alerts:Evaluate()
     for _, rule in ipairs(RULES) do
         local config = self:Config(rule.key)
         if config.enabled and not self:UnavailableReason(rule) then
-            local ok, value = pcall(rule.read)
-            if ok and type(value) == "number" then
+            local ok, value, detail = pcall(rule.read)
+            -- A reading that is not a finite number is not a reading.
+            if ok and type(value) == "number" and value == value
+                and value ~= math.huge and value ~= -math.huge then
                 local state = stateFor(rule.key)
-                local over  = value > config.threshold
+                local over  = Alerts:IsOver(rule, value, config.threshold)
 
                 if over and not state.firing then
                     -- Rising edge, subject to the cooldown. While the value
                     -- stays over the threshold it does not fire again.
                     local cooled = not state.lastFiredAt
                         or (now - state.lastFiredAt) >= (settings.cooldown or 30)
-                    if cooled then fire(rule, value) end
+                    if cooled then fire(rule, value, detail) end
                     state.firing = true
                 elseif not over and state.firing then
-                    -- Hysteresis on the way down, so a value sitting exactly on
-                    -- the threshold does not chatter.
-                    if value < config.threshold * 0.9 then state.firing = false end
+                    -- Hysteresis on the way back, so a value sitting exactly
+                    -- on the threshold does not chatter.
+                    local clear
+                    if rule.below then clear = value > config.threshold * 1.1
+                    else clear = value < config.threshold * 0.9 end
+                    if clear then state.firing = false end
                 end
             end
         end

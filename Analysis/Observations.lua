@@ -243,6 +243,10 @@ Observations.COMPARE_METRICS = {
       format = function(v) return tostring(math.floor(v or 0)) end },
 }
 
+local function IsFinite(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
 --- Compares two stored sessions. Returns a list of rows; `delta` is nil where
 --- one side has no value for that metric, so the UI can leave the cell blank
 --- instead of pretending the missing side was zero.
@@ -251,7 +255,13 @@ function Observations:Compare(a, b, out)
     if not (a and b) then return out end
 
     for _, metric in ipairs(self.COMPARE_METRICS) do
-        local av, bv = metric.get(a), metric.get(b)
+        local okA, av = pcall(metric.get, a)
+        local okB, bv = pcall(metric.get, b)
+        -- A stored session can hold anything: a value from before readings
+        -- were checked, or a field damaged on disk. A number that is not
+        -- finite is treated as missing, never as a value to subtract.
+        if not (okA and IsFinite(av)) then av = nil end
+        if not (okB and IsFinite(bv)) then bv = nil end
         local row = {
             key   = metric.key,
             label = metric.label,
@@ -274,6 +284,63 @@ function Observations:Compare(a, b, out)
         out[#out + 1] = row
     end
     return out
+end
+
+--- Per-addon differences between two sessions.
+---
+--- CPU: a session keeps the addons above 0.05 % average, so an addon missing
+--- from one side is below that cut-off there, and is treated as 0 rather than
+--- as unknown. Memory: only an addon that appears in both stored lists is
+--- compared - the list holds the biggest growers, so absence means "not
+--- recorded", not "zero". Returns two arrays sorted by the size of the change:
+--- cpu = { name, a, b, delta } in percent, memory = { name, a, b, delta } in KB.
+function Observations:CompareAddons(a, b, limit)
+    local cpu, memory = {}, {}
+    if not (type(a) == "table" and type(b) == "table") then return cpu, memory end
+    limit = limit or 6
+
+    -- Entries come from SavedVariables, so each one is checked before use.
+    if type(a.topCPU) == "table" and type(b.topCPU) == "table" then
+        local av, bv, names = {}, {}, {}
+        for _, e in ipairs(a.topCPU) do
+            if type(e) == "table" and type(e.name) == "string" and IsFinite(e.avgPct) then
+                av[e.name] = e.avgPct names[e.name] = true
+            end
+        end
+        for _, e in ipairs(b.topCPU) do
+            if type(e) == "table" and type(e.name) == "string" and IsFinite(e.avgPct) then
+                bv[e.name] = e.avgPct names[e.name] = true
+            end
+        end
+        for name in pairs(names) do
+            local x, y = av[name] or 0, bv[name] or 0
+            if math.abs(y - x) >= 0.1 then
+                cpu[#cpu + 1] = { name = name, a = x, b = y, delta = y - x }
+            end
+        end
+    end
+
+    if type(a.topMemory) == "table" and type(b.topMemory) == "table" then
+        local av = {}
+        for _, e in ipairs(a.topMemory) do
+            if type(e) == "table" and type(e.name) == "string" and IsFinite(e.endKB) then
+                av[e.name] = e.endKB
+            end
+        end
+        for _, e in ipairs(b.topMemory) do
+            local x = type(e) == "table" and type(e.name) == "string" and av[e.name]
+            if x and IsFinite(e.endKB) and math.abs(e.endKB - x) >= 1024 then
+                memory[#memory + 1] = { name = e.name, a = x, b = e.endKB, delta = e.endKB - x }
+            end
+        end
+    end
+
+    local function bySize(p, q) return math.abs(p.delta) > math.abs(q.delta) end
+    table.sort(cpu, bySize)
+    table.sort(memory, bySize)
+    for i = #cpu, limit + 1, -1 do cpu[i] = nil end
+    for i = #memory, limit + 1, -1 do memory[i] = nil end
+    return cpu, memory
 end
 
 --- One-line summary of a comparison, for the top of the Compare page.

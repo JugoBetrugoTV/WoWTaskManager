@@ -236,18 +236,26 @@ function Page:Refresh()
             row.less:SetEnabledState(false, reason)
             row.more:SetEnabledState(false, reason)
         else
-            local ok, value = pcall(rule.read)
-            local current = ok and value or 0
-            row.current:SetText(UI.FitText(row.current, rule.format(current)))
-            if config.enabled and current > config.threshold then
+            local ok, value, detail = pcall(rule.read)
+            local current = ok and type(value) == "number" and value or nil
+            if current then
+                row.current:SetText(UI.FitText(row.current, rule.format(current)))
+            else
+                -- No reading yet (for example no frame data at login).
+                row.current:SetText("-")
+            end
+            if config.enabled and current and WTM.Alerts:IsOver(rule, current, config.threshold) then
                 row.current:SetTextColor(Theme:Tone("warn"))
             else
                 row.current:SetTextColor(T("textMuted"))
             end
+            -- The per-addon rules say which addon the number belongs to.
+            local helpText = (current and detail)
+                and ("Now: %s.  %s"):format(tostring(detail), rule.help) or rule.help
             row.help:SetText(state and state.count > 0
                 and ("%s  -  fired %d time%s this session")
-                    :format(rule.help, state.count, state.count == 1 and "" or "s")
-                or rule.help)
+                    :format(helpText, state.count, state.count == 1 and "" or "s")
+                or helpText)
             row.less:SetEnabledState(true)
             row.more:SetEnabledState(true)
         end
@@ -267,7 +275,7 @@ function Page:Refresh()
                 tone = "warn",
                 tooltipTitle = entry.label,
                 tooltipLines = {
-                    { "Value", entry.text },
+                    { "Value", entry.detail and (entry.text .. "  -  " .. tostring(entry.detail)) or entry.text },
                     { "Threshold", tostring(entry.threshold) },
                     { "Zone", entry.zone or "unknown" },
                     { "In combat", entry.combat and "yes" or "no" },
