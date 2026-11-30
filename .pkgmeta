@@ -1,0 +1,14 @@
+package-as: WoWTaskManager
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+# Everything in the repository that is not part of the addon itself. The
+# packaged zip contains only the Lua, XML, TOC and TGA files plus the changelog.
+ignore:
+  - README.md
+  - .github
+  - .gitignore
+  - .gitattributes
+  - tools

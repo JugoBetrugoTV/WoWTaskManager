@@ -1,0 +1,46 @@
+name: Release
+
+# Push a tag such as v0.13.0 and this packages the addon, attaches the zip to a
+# GitHub release and uploads it to Wago Addons.
+#
+#   v0.13.0          release
+#   v0.13.0-beta1    beta   (the packager marks tags containing "beta" or "alpha")
+#
+# Needed once:
+#   - the repository secret WAGO_API_TOKEN (Wago account settings -> API)
+#   - "## X-Wago-ID: <id>" in every .toc file (shown on the Wago project page)
+# GITHUB_TOKEN is provided by GitHub itself.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tag must match the addon version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          base="${tag%%-*}"
+          toc=$(grep -m1 '^## Version:' WoWTaskManager.toc | sed 's/^## Version: *//' | tr -d '\r')
+          lua=$(grep -m1 'C.VERSION' Core/Constants.lua | sed 's/.*"\(.*\)".*/\1/')
+          echo "tag=$base  toc=$toc  Constants.lua=$lua"
+          if [ "$base" != "$toc" ] || [ "$base" != "$lua" ]; then
+            echo "::error::Tag, TOC version and C.VERSION must be the same number."
+            exit 1
+          fi
+
+      - name: Package and upload
+        uses: BigWigsMods/packager@v2
+        env:
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+          WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
