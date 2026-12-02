@@ -18,7 +18,8 @@ The addon measures its own cost and keeps it low: sampling is adaptive, nothing 
 
 ## Install
 
-- **Wago Addons** (recommended, works with the Wago app): search for *WoW Task Manager*.
+- **Wago Addons** (works with the Wago app): search for *WoW Task Manager*.
+- **WowUp:** add the repository URL in WowUp (Install from URL); it reads the GitHub releases.
 - **Manual:** download the zip from the [latest release](../../releases/latest) and extract the `WoWTaskManager` folder into `World of Warcraft/_retail_/Interface/AddOns/` (use `_classic_`, `_classic_era_` and so on for the other clients).
 
 ## Use
