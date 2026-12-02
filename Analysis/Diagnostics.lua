@@ -109,8 +109,30 @@ Diagnostics.CATEGORIES = {
     { key = "events",   label = "Events" },
     { key = "latency",  label = "Latency" },
     { key = "overhead", label = "This addon" },
+    { key = "setup",    label = "Addon setup" },
     { key = "other",    label = "Other" },
 }
+
+--- Why the client did not load an addon that is switched on, in words a
+--- player can act on. The keys are the client's own reason codes; a code that
+--- is not here is not reported, because guessing a meaning for it would be
+--- worse than saying nothing.
+local LOAD_PROBLEMS = {
+    INTERFACE_VERSION     = "It is out of date for this game version. The client skips out of date addons unless you tick \"Load out of date AddOns\" on the addon list; the author may also have a newer version.",
+    DEP_INTERFACE_VERSION = "A library or addon it needs is out of date for this game version.",
+    MISSING               = "Its files are missing. Reinstalling the addon usually fixes this.",
+    DEP_MISSING           = "An addon it needs is not installed.",
+    CORRUPT               = "The client found its files damaged. Reinstalling the addon usually fixes this.",
+    DEP_CORRUPT           = "An addon it needs has damaged files.",
+    DEP_DISABLED          = "An addon it needs is switched off.",
+    INCOMPATIBLE          = "It is not compatible with this game version.",
+}
+Diagnostics.LOAD_PROBLEMS = LOAD_PROBLEMS
+
+local function IsFinite(value)
+    return type(value) == "number" and value == value
+        and value ~= math.huge and value ~= -math.huge
+end
 
 --- How much weight a finding carries.
 ---
@@ -335,6 +357,74 @@ function Diagnostics:Compute(out)
                 ("%d spike%s with no addon above its own average"):format(
                     unattributed, unattributed == 1 and "" or "s"),
                 "These are consistent with work outside addon Lua: shader compilation, asset streaming, the game engine itself, or the server. An addon cannot see any of those directly.", nil, "cpu", "measured")
+        end
+    end
+
+    ------------------------------------------------------------------
+    -- Addon setup: what did not load, and who holds most of the cost
+    ------------------------------------------------------------------
+    -- One pass over the inventory. These are readings of the addon list and of
+    -- numbers the sampler already holds; nothing here says an addon is wrong,
+    -- only where to look first.
+    local notLoaded, notLoadedCount = nil, 0
+    local topCPU, topCPUName, cpuTotal = 0, nil, 0
+    local topMem, topMemName, memTotal = 0, nil, 0
+    for _, record in WTM.Processes:Iterate() do
+        if type(record) == "table" and record.name ~= WTM.name then
+            if not record.loaded and not record.lod and record.enableState
+               and record.enableState > 0 and LOAD_PROBLEMS[record.reason] then
+                notLoadedCount = notLoadedCount + 1
+                if not notLoaded then notLoaded = record end
+            end
+            if record.loaded then
+                local cpu = record.cpuEma
+                if IsFinite(cpu) and cpu > 0 then
+                    cpuTotal = cpuTotal + cpu
+                    if cpu > topCPU then topCPU, topCPUName = cpu, record end
+                end
+                local mem = record.memKB
+                if IsFinite(mem) and mem > 0 then
+                    memTotal = memTotal + mem
+                    if mem > topMem then topMem, topMemName = mem, record end
+                end
+            end
+        end
+    end
+
+    if notLoaded then
+        local extra = notLoadedCount > 1
+            and ("\n%d more addons that are switched on did not load either; the Processes page shows them."):format(notLoadedCount - 1)
+            or ""
+        AddFinding(out, "warn",
+            notLoadedCount == 1
+                and ("%s is switched on but did not load"):format(notLoaded.titleClean or notLoaded.name)
+                or ("%d addons are switched on but did not load"):format(notLoadedCount),
+            ("%s: %s%s"):format(notLoaded.titleClean or notLoaded.name,
+                LOAD_PROBLEMS[notLoaded.reason], extra),
+            { addon = notLoaded.name }, "setup", "measured")
+    end
+
+    -- A single addon holding most of the measured CPU. The bar is absolute as
+    -- well as relative: a share of 60% of almost nothing is not a finding.
+    if WTM.CPU.available and topCPUName and topCPU >= 2 and cpuTotal > 0
+       and (topCPU / cpuTotal) >= 0.4 then
+        AddFinding(out, topCPU >= 5 and "warn" or "muted",
+            ("%s has most of the addon CPU"):format(topCPUName.titleClean or topCPUName.name),
+            ("Currently %.1f%% of a core, which is %d%% of what all other addons use together. A busy addon is not necessarily a problem - some do real work - but it is where to start if the game feels slow.")
+                :format(topCPU, math.floor(topCPU / cpuTotal * 100 + 0.5)),
+            { addon = topCPUName.name }, "cpu", "derived")
+    end
+
+    -- Same for memory: 150 MB in one addon, or half of all addon memory once
+    -- that is at least 50 MB.
+    if topMemName and topMem > 0 and memTotal > 0 then
+        local share = topMem / memTotal
+        if topMem >= 153600 or (topMem >= 51200 and share >= 0.5) then
+            AddFinding(out, topMem >= 153600 and "warn" or "muted",
+                ("%s holds most of the addon memory"):format(topMemName.titleClean or topMemName.name),
+                ("%s, %d%% of all addon memory. Large data tables are normal for some addons (databases, maps, auction data); growth over time matters more than size."):format(
+                    Fmt.Memory(topMem), math.floor(share * 100 + 0.5)),
+                { addon = topMemName.name }, "memory", "measured")
         end
     end
 

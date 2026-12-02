@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0
+
+- Diagnostics: new findings about the addon list itself. An addon that is switched on but did not load (out of date, missing files, a missing or disabled dependency) is named with the reason and what usually fixes it.
+- Diagnostics: a single addon that holds most of the addon CPU or memory is called out, with its share. The finding only appears once the numbers are large enough to matter, and it clicks through to the addon.
+- New "Addon setup" category on the Diagnostics page. The findings also appear in the printed report.
+
 ## 0.14.0
 
 - Alerts: three new rules. FPS below a threshold, and the busiest single addon by CPU or by memory; the alert names the addon.
